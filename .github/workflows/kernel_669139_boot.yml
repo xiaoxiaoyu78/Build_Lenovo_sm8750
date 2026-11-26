@@ -1,6 +1,6 @@
 name: Kernel_669139_Boot
 
-# 6.6.139 SM8750 内核（源码树: zesshiru/android_kernel_xiaomi_sm8750, SUBLEVEL=139）
+# 6.6.139 SM8750 内核（源码树: lunatellus/android_kernel_lenovo_sm8750, 分支 lineage-23.2, SUBLEVEL=139）
 # 叠加 SukiSU-Nova builtin（in-tree KSU/SUSFS/KPM）+ susfs4ksu gki-android15-6.6 补丁 + SELinux access seqno=1
 # 产物按 Lenovo Y700 四代(elden) 的 boot 参数打包：header v4、4K pages、AVB SHA256_RSA4096(AOSP testkey) 链式签名
 on:
@@ -19,13 +19,16 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-      KERNEL_REPO: 'https://github.com/zesshiru/android_kernel_xiaomi_sm8750.git'
-      KERNEL_BRANCH: 'main'
+      KERNEL_REPO: 'https://github.com/lunatellus/android_kernel_lenovo_sm8750.git'
+      KERNEL_BRANCH: 'lineage-23.2'
       KSU_REPO: 'https://github.com/SukiSU-Nova/SukiSU-Nova.git'
       KSU_BRANCH: 'builtin'
       SUSFS_REPO: 'https://gitlab.com/simonpunk/susfs4ksu.git'
       SUSFS_BRANCH: 'gki-android15-6.6'
       MGR_CERT_HASH: '947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef'
+      # 留空 = 保留源码树自带的内核版本号（gki_defconfig 的 -4k + setlocalversion 生成的 g<sha>）
+      # 填值 = 例如 '-android15-8-g14220ae4ce65-ab13680582-4k'，强制替换 -4k 并去掉 scm_version
+      RELEASE_SUFFIX: ''
     steps:
       - uses: actions/checkout@v5
         with:
@@ -61,6 +64,9 @@ jobs:
           sed -n '1,5p' Makefile
           grep -q '^SUBLEVEL = 139' Makefile || { echo 'ERROR: sublevel is not 139'; sed -n '1,6p' Makefile; exit 1; }
           test -f arch/arm64/configs/gki_defconfig
+          test -f build.config.gki
+          test -f scripts/setlocalversion
+          grep -n 'CONFIG_LOCALVERSION' arch/arm64/configs/gki_defconfig | head -3
           du -sh . | tail -n1
 
       - name: Set up SukiSU-Nova builtin
@@ -96,10 +102,10 @@ jobs:
           cp -v "$P" src/
           cd src
           patch -p1 -F 3 --forward < "$(basename "$P")" > /tmp/p50.log 2>&1 || true
-          tail -25 /tmp/p50.log
+          tail -40 /tmp/p50.log
           REJS=$(find . -maxdepth 3 -name '*.rej' | sort)
           if [ -n "$REJS" ]; then
-            for f in $REJS; do echo "### $f"; head -30 "$f"; done
+            for f in $REJS; do echo "### $f"; head -40 "$f"; done
             echo 'ERROR: SUSFS patch left rejects'; exit 1
           fi
           grep -q susfs fs/namei.c
@@ -119,10 +125,19 @@ jobs:
                      CONFIG_TMPFS_XATTR=y CONFIG_TMPFS_POSIX_ACL=y CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y; do
             grep -qx "$opt" "$DEFCONFIG" || echo "$opt" >> "$DEFCONFIG"
           done
-          grep -n 'CONFIG_KSU\|CONFIG_KALLSYMS_ALL\|CONFIG_LOCALVERSION\|CONFIG_MODVERSIONS' "$DEFCONFIG"
+          if [ -n "${RELEASE_SUFFIX}" ]; then
+            ESCAPED=$(printf '%s\n' "$RELEASE_SUFFIX" | sed 's:[\/&]:\\&:g')
+            sed -i "s/-4k/$ESCAPED/g" "$DEFCONFIG"
+            sed -i 's/${scm_version}//' scripts/setlocalversion
+            echo "release suffix forced: $RELEASE_SUFFIX"
+          else
+            echo 'release suffix: keep tree native (-4k + scm_version)'
+          fi
           sed -i 's/check_defconfig//' build.config.gki
-          sed -i 's/${scm_version}//' scripts/setlocalversion
-          grep -n 'DEFCONFIG\|POST_DEFCONFIG' build.config.gki
+          echo '--- defconfig tail ---'
+          grep -n 'CONFIG_KSU\|CONFIG_KALLSYMS_ALL\|CONFIG_LOCALVERSION\|CONFIG_MODVERSIONS\|CONFIG_ARM64_4K_PAGES' "$DEFCONFIG"
+          echo '--- build.config.gki ---'
+          cat build.config.gki
 
       - name: Build Image
         run: |
@@ -152,7 +167,10 @@ jobs:
           IMG=out/arch/arm64/boot/Image
           {
             echo '=== config ==='
-            grep -E 'CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_KALLSYMS_ALL=|CONFIG_ARM64_4K_PAGES=' "$CFG"
+            grep -E 'CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_KALLSYMS_ALL=|CONFIG_ARM64_4K_PAGES=|CONFIG_MODVERSIONS=|CONFIG_LOCALVERSION=' "$CFG"
+            echo '=== release string ==='
+            cat include/config/kernel.release 2>/dev/null || true
+            grep -m1 'CONFIG_LOCALVERSION' "$CFG" || true
             echo '=== banner ==='
             strings -n 12 "$IMG" | grep -m1 '^Linux version' || true
             echo '=== kpm symbols ==='
@@ -168,6 +186,7 @@ jobs:
           grep -qx 'CONFIG_KSU=y' "$CFG"
           grep -qx 'CONFIG_KSU_SUSFS=y' "$CFG"
           grep -qx 'CONFIG_KPM=y' "$CFG"
+          grep -qx 'CONFIG_MODVERSIONS=y' "$CFG"
           strings -n 12 "$IMG" | grep -q '^Linux version 6.6.139'
           strings -n 6 "$IMG" | grep -q 'susfs is initialized'
           strings -n 6 "$IMG" | grep -q "$MGR_CERT_HASH"
