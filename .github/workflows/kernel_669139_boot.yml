@@ -2,7 +2,8 @@ name: Kernel_669139_Boot
 
 # 6.6.139 SM8750 内核（源码树: lunatellus/android_kernel_lenovo_sm8750, 分支 lineage-23.2, SUBLEVEL=139）
 # 叠加 SukiSU-Nova builtin（in-tree KSU/SUSFS/KPM）+ susfs4ksu gki-android15-6.6 补丁 + SELinux access seqno=1
-# 产物按 Lenovo Y700 四代(elden) 的 boot 参数打包：header v4、4K pages、AVB SHA256_RSA4096(AOSP testkey) 链式签名
+# 内核 release 强制对齐底包 6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k（vendor 模块 vermagic 必须一字不差）
+# 只产出 Image，boot 打包在本机用 A17 底包 boot.img 完成
 on:
   push:
     branches: [main]
@@ -26,9 +27,8 @@ jobs:
       SUSFS_REPO: 'https://gitlab.com/simonpunk/susfs4ksu.git'
       SUSFS_BRANCH: 'gki-android15-6.6'
       MGR_CERT_HASH: '947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef'
-      # 留空 = 保留源码树自带的内核版本号（gki_defconfig 的 -4k + setlocalversion 生成的 g<sha>）
-      # 填值 = 例如 '-android15-8-g14220ae4ce65-ab13680582-4k'，强制替换 -4k 并去掉 scm_version
-      RELEASE_SUFFIX: ''
+      RELEASE_SUFFIX: '-android15-8-g5d4cdf2ffe45-ab16023396-4k'
+      EXPECTED_RELEASE: '6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -125,18 +125,15 @@ jobs:
                      CONFIG_TMPFS_XATTR=y CONFIG_TMPFS_POSIX_ACL=y CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y; do
             grep -qx "$opt" "$DEFCONFIG" || echo "$opt" >> "$DEFCONFIG"
           done
-          if [ -n "${RELEASE_SUFFIX}" ]; then
-            ESCAPED=$(printf '%s\n' "$RELEASE_SUFFIX" | sed 's:[\/&]:\\&:g')
-            sed -i "s/-4k/$ESCAPED/g" "$DEFCONFIG"
-            sed -i 's/${scm_version}//' scripts/setlocalversion
-            echo "release suffix forced: $RELEASE_SUFFIX"
-          else
-            echo 'release suffix: keep tree native (-4k + scm_version)'
-          fi
+          ESCAPED=$(printf '%s\n' "$RELEASE_SUFFIX" | sed 's:[\/&]:\\&:g')
+          sed -i "s/-4k/$ESCAPED/g" "$DEFCONFIG"
+          sed -i 's/${scm_version}//' scripts/setlocalversion
+          grep -c 'scm_version' scripts/setlocalversion || true
+          echo '--- release-relevant lines ---'
+          grep -n 'CONFIG_LOCALVERSION\|CONFIG_LOCALVERSION_AUTO\|CONFIG_MODVERSIONS\|CONFIG_ARM64_4K_PAGES' "$DEFCONFIG"
+          echo '--- setlocalversion tail ---'
+          tail -3 scripts/setlocalversion
           sed -i 's/check_defconfig//' build.config.gki
-          echo '--- defconfig tail ---'
-          grep -n 'CONFIG_KSU\|CONFIG_KALLSYMS_ALL\|CONFIG_LOCALVERSION\|CONFIG_MODVERSIONS\|CONFIG_ARM64_4K_PAGES' "$DEFCONFIG"
-          echo '--- build.config.gki ---'
           cat build.config.gki
 
       - name: Build Image
@@ -170,7 +167,6 @@ jobs:
             grep -E 'CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_KALLSYMS_ALL=|CONFIG_ARM64_4K_PAGES=|CONFIG_MODVERSIONS=|CONFIG_LOCALVERSION=' "$CFG"
             echo '=== release string ==='
             cat include/config/kernel.release 2>/dev/null || true
-            grep -m1 'CONFIG_LOCALVERSION' "$CFG" || true
             echo '=== banner ==='
             strings -n 12 "$IMG" | grep -m1 '^Linux version' || true
             echo '=== kpm symbols ==='
@@ -187,47 +183,37 @@ jobs:
           grep -qx 'CONFIG_KSU_SUSFS=y' "$CFG"
           grep -qx 'CONFIG_KPM=y' "$CFG"
           grep -qx 'CONFIG_MODVERSIONS=y' "$CFG"
-          strings -n 12 "$IMG" | grep -q '^Linux version 6.6.139'
+          strings -n 12 "$IMG" | grep -q "^Linux version ${EXPECTED_RELEASE}"
           strings -n 6 "$IMG" | grep -q 'susfs is initialized'
           strings -n 6 "$IMG" | grep -q "$MGR_CERT_HASH"
           [ "$(od -An -tx1 -j56 -N4 "$IMG" | tr -d ' \n')" = "41524d64" ]
-          echo SELFCHECK_OK | tee -a "$GITHUB_WORKSPACE/logs/selfcheck.txt"
+          echo "SELFCHECK_OK release=${EXPECTED_RELEASE}" | tee -a "$GITHUB_WORKSPACE/logs/selfcheck.txt"
 
-      - name: Repack and sign boot
+      - name: Publish Image to branch
+        if: success()
         run: |
           set -eux
-          cd kernel_workspace
-          wget -q https://github.com/showdo/AOSP-Testkey-BootSigner/archive/refs/heads/main.tar.gz -O boot_avb_tool.tar.gz
-          mkdir -p boot_avb_tool
-          tar -xzf boot_avb_tool.tar.gz -C boot_avb_tool
-          rm -f boot_avb_tool.tar.gz
-          mkdir -p "$GITHUB_WORKSPACE/logs"
-          cp src/out/arch/arm64/boot/Image boot_avb_tool/AOSP-Testkey-BootSigner-main/kernel
-          cd boot_avb_tool/AOSP-Testkey-BootSigner-main
-          wget -q -O stock-boot.zip https://github.com/xiaoxiaoyu78/Build_Lenovo_sm8750/releases/download/stock-boot-6.6.118-zuxos251/zuxos251-stock-boot.zip
-          unzip -o stock-boot.zip -d stock-boot
-          cp stock-boot/boot.img boot.img
-          rm -rf stock-boot stock-boot.zip
-          chmod +x tools/magiskboot
-          ./tools/magiskboot repack boot.img 2>&1 | tee "$GITHUB_WORKSPACE/logs/repack.txt"
-          rm -f boot.img kernel
-          mv new-boot.img boot.img
-          (python3 rebuild_avb.py --chained-mode 2>&1 || python3 rebuild_avb.py 2>&1) | tee -a "$GITHUB_WORKSPACE/logs/repack.txt"
-          ls -l boot.img | tee -a "$GITHUB_WORKSPACE/logs/repack.txt"
-          sha256sum boot.img | tee -a "$GITHUB_WORKSPACE/logs/repack.txt"
-          cp boot.img "$GITHUB_WORKSPACE/boot_6.6.139_kpm_susfs_seqnofix_signed.img"
-          echo REPACK_OK | tee -a "$GITHUB_WORKSPACE/logs/repack.txt"
+          mkdir -p "$GITHUB_WORKSPACE/pub"
+          cp kernel_workspace/src/out/arch/arm64/boot/Image "$GITHUB_WORKSPACE/pub/Image-6.6.139"
+          cp kernel_workspace/src/out/.config "$GITHUB_WORKSPACE/pub/config.txt"
+          cp kernel_workspace/src/out/System.map "$GITHUB_WORKSPACE/pub/System.map" || true
+          ls -l "$GITHUB_WORKSPACE/pub"
+          cd "$GITHUB_WORKSPACE"
+          git config user.name 'ci-bot'
+          git config user.email 'ci-bot@users.noreply.github.com'
+          git checkout -B ci-out
+          git add -f pub
+          git commit -m "image 6.6.139 run ${{ github.run_number }}" || true
+          git push -f origin ci-out
 
-      - name: Upload boot
+      - name: Upload artifact
         if: success()
         uses: actions/upload-artifact@v5
         with:
-          name: Boot_6.6.139_SUSFS_KPM_AOSP_Signed
+          name: Image_6.6.139_SUSFS_KPM
           path: |
-            boot_6.6.139_kpm_susfs_seqnofix_signed.img
+            pub/Image-6.6.139
             logs/
-            kernel_workspace/src/out/arch/arm64/boot/Image
-            kernel_workspace/src/out/.config
 
       - name: Persist logs
         if: always()
