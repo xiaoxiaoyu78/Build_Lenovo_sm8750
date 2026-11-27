@@ -2,6 +2,7 @@ name: Kernel_669139_Boot
 
 # 6.6.139 SM8750 内核（源码树: lunatellus/android_kernel_lenovo_sm8750, 分支 lineage-23.2, SUBLEVEL=139）
 # 叠加 SukiSU-Nova builtin（in-tree KSU/SUSFS/KPM）+ susfs4ksu gki-android15-6.6 补丁 + SELinux access seqno=1
+# + unicode 零宽绕过修复（CVE-2024-43093，UPSTREAM: unicode: Don't special case ignorable code points）
 # 内核 release 强制对齐底包 6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k（vendor 模块 vermagic 必须一字不差）
 # 只产出 Image，boot 打包在本机用 A17 底包 boot.img 完成
 on:
@@ -16,7 +17,7 @@ permissions:
 
 jobs:
   build:
-    name: Build_6.6.139_SUSFS_KPM
+    name: Build_6.6.139_SUSFS_KPM_UnicodeFix
     runs-on: ubuntu-24.04
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -116,6 +117,27 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.github/scripts/patch_access_seqno.py" security/selinux/selinuxfs.c
           grep -n -A2 'avd.seqno = 1;' security/selinux/selinuxfs.c
 
+      - name: Apply unicode zero-width fix (CVE-2024-43093)
+        run: |
+          set -eux
+          cd kernel_workspace/src
+          curl -fsSL --retry 3 -o /tmp/unicode_fix.patch \
+            "https://raw.githubusercontent.com/xiaoxiaoyu78/gki-unicode-fix/main/fix1.patch"
+          test "$(wc -c < /tmp/unicode_fix.patch)" -eq 563391
+          grep -E '^(diff --git|\+\+\+)' /tmp/unicode_fix.patch
+          patch -p1 --fuzz=0 --forward < /tmp/unicode_fix.patch
+          if grep -q 'ignore_init' fs/unicode/mkutf8data.c; then
+            echo 'ERROR: ignore_init still present in mkutf8data.c'; exit 1
+          fi
+          grep -q 'utf8_data_table_new' fs/unicode/utf8data.c_shipped
+          MK=$(git hash-object fs/unicode/mkutf8data.c)
+          UD=$(git hash-object fs/unicode/utf8data.c_shipped)
+          echo "mkutf8data=$MK"
+          echo "utf8data=$UD"
+          test "$MK" = 'e779252be1648b51c80866573ef15f2434411734'
+          test "$UD" = 'd2d28bfdfe710b2fd960c16844fd7966bff565ba'
+          echo 'UNICODE_ZEROWIDTH_FIX_OK'
+
       - name: Configure gki_defconfig
         run: |
           set -eux
@@ -164,13 +186,17 @@ jobs:
           IMG=out/arch/arm64/boot/Image
           {
             echo '=== config ==='
-            grep -E 'CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_KALLSYMS_ALL=|CONFIG_ARM64_4K_PAGES=|CONFIG_MODVERSIONS=|CONFIG_LOCALVERSION=' "$CFG"
+            grep -E 'CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_KALLSYMS_ALL=|CONFIG_ARM64_4K_PAGES=|CONFIG_MODVERSIONS=|CONFIG_LOCALVERSION=|CONFIG_UNICODE=' "$CFG"
             echo '=== release string ==='
             cat include/config/kernel.release 2>/dev/null || true
             echo '=== banner ==='
             strings -n 12 "$IMG" | grep -m1 '^Linux version' || true
             echo '=== kpm symbols ==='
             grep -E ' (do_kpm|sukisu_kpm_bridge)$' out/System.map | head -5 || echo 'WARN: no kpm symbols'
+            echo '=== unicode (CVE-2024-43093) ==='
+            grep -E ' T utf8_normalize$' out/System.map | head -2 || echo 'WARN: no utf8_normalize'
+            grep -E 'utf8_data_table_new' out/System.map | head -2 || echo 'WARN: no utf8_data_table_new'
+            ls -l out/fs/unicode/utf8data.o 2>/dev/null || true
             echo '=== susfs ==='
             strings -n 6 "$IMG" | grep -m2 'susfs is initialized' || true
             echo '=== manager cert ==='
@@ -183,11 +209,14 @@ jobs:
           grep -qx 'CONFIG_KSU_SUSFS=y' "$CFG"
           grep -qx 'CONFIG_KPM=y' "$CFG"
           grep -qx 'CONFIG_MODVERSIONS=y' "$CFG"
+          grep -qx 'CONFIG_UNICODE=y' "$CFG"
+          grep -q ' T utf8_normalize$' out/System.map
+          grep -q 'utf8_data_table_new' out/System.map
           strings -n 12 "$IMG" | grep -q "^Linux version ${EXPECTED_RELEASE}"
           strings -n 6 "$IMG" | grep -q 'susfs is initialized'
           strings -n 6 "$IMG" | grep -q "$MGR_CERT_HASH"
           [ "$(od -An -tx1 -j56 -N4 "$IMG" | tr -d ' \n')" = "41524d64" ]
-          echo "SELFCHECK_OK release=${EXPECTED_RELEASE}" | tee -a "$GITHUB_WORKSPACE/logs/selfcheck.txt"
+          echo "SELFCHECK_OK release=${EXPECTED_RELEASE} unicode_fix=yes" | tee -a "$GITHUB_WORKSPACE/logs/selfcheck.txt"
 
       - name: Publish Image to branch
         if: success()
@@ -210,7 +239,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v5
         with:
-          name: Image_6.6.139_SUSFS_KPM
+          name: Image_6.6.139_SUSFS_KPM_UnicodeFix
           path: |
             pub/Image-6.6.139
             logs/
