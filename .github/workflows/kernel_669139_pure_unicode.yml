@@ -1,0 +1,189 @@
+name: Kernel_669139_Pure_UnicodeFix
+
+# 纯 6.6.139 SM8750 内核（lunatellus/android_kernel_lenovo_sm8750, lineage-23.2, SUBLEVEL=139）
+# 只叠加 unicode 零宽绕过修复（CVE-2024-43093，UPSTREAM: unicode: Don't special case ignorable code points）
+# 不含 SukiSU-Nova / SUSFS / KPM，也不改 SELinux access seqno
+# release 串强制对齐底包 6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k
+# 只产出 Image，boot 打包在本机用 A17 底包 boot.img 完成
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/kernel_669139_pure_unicode.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build_6.6.139_Pure_UnicodeFix
+    runs-on: ubuntu-24.04
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      KERNEL_REPO: 'https://github.com/lunatellus/android_kernel_lenovo_sm8750.git'
+      KERNEL_BRANCH: 'lineage-23.2'
+      RELEASE_SUFFIX: '-android15-8-g5d4cdf2ffe45-ab16023396-4k'
+      EXPECTED_RELEASE: '6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install deps + toolchain
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils python-is-python3 libssl-dev libelf-dev dos2unix p7zip-full zstd ccache
+          mkdir -p kernel_workspace
+          cd kernel_workspace
+          aria2c -s16 -x16 -k1M https://github.com/cctv18/oneplus_sm8650_toolchain/releases/download/LLVM-Clang18-r510928/clang-r510928.zip -o clang.zip
+          unzip -q clang.zip -d clang18
+          rm -f clang.zip
+          aria2c -s16 -x16 -k1M https://github.com/cctv18/oneplus_sm8650_toolchain/releases/download/LLVM-Clang18-r510928/build-tools.zip -o build-tools.zip
+          unzip -q build-tools.zip
+          rm -f build-tools.zip
+          echo 'toolchain ready'
+
+      - name: Clone 6.6.139 kernel source
+        run: |
+          set -eux
+          cd kernel_workspace
+          for i in 1 2 3; do
+            rm -rf src
+            if git clone --depth=1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" src; then ok=1; break; fi
+            echo "clone attempt $i failed"; sleep 15
+          done
+          test "${ok:-0}" = 1
+          cd src
+          git log -1 --format='%H %s'
+          grep -q '^SUBLEVEL = 139' Makefile || { echo 'ERROR: sublevel is not 139'; sed -n '1,6p' Makefile; exit 1; }
+          test -f arch/arm64/configs/gki_defconfig
+          test -f build.config.gki
+          test -f scripts/setlocalversion
+          du -sh . | tail -n1
+
+      - name: Apply unicode zero-width fix (CVE-2024-43093)
+        run: |
+          set -eux
+          cd kernel_workspace/src
+          curl -fsSL --retry 3 -o /tmp/unicode_fix.patch \
+            "https://raw.githubusercontent.com/xiaoxiaoyu78/gki-unicode-fix/main/fix1.patch"
+          test "$(wc -c < /tmp/unicode_fix.patch)" -eq 563391
+          patch -p1 --fuzz=0 --forward < /tmp/unicode_fix.patch
+          if grep -q 'ignore_init' fs/unicode/mkutf8data.c; then
+            echo 'ERROR: ignore_init still present in mkutf8data.c'; exit 1
+          fi
+          MK=$(git hash-object fs/unicode/mkutf8data.c)
+          UD=$(git hash-object fs/unicode/utf8data.c_shipped)
+          echo "mkutf8data=$MK"
+          echo "utf8data=$UD"
+          test "$MK" = 'e779252be1648b51c80866573ef15f2434411734'
+          test "$UD" = 'd2d28bfdfe710b2fd960c16844fd7966bff565ba'
+          test -z "$(git status --porcelain --untracked-files=no | grep -v 'fs/unicode/' || true)"
+          echo 'UNICODE_ZEROWIDTH_FIX_OK (only fs/unicode touched)'
+
+      - name: Configure gki_defconfig
+        run: |
+          set -eux
+          cd kernel_workspace/src
+          DEFCONFIG=arch/arm64/configs/gki_defconfig
+          ESCAPED=$(printf '%s\n' "$RELEASE_SUFFIX" | sed 's:[\/&]:\\&:g')
+          sed -i "s/-4k/$ESCAPED/g" "$DEFCONFIG"
+          sed -i 's/${scm_version}//' scripts/setlocalversion
+          grep -c 'scm_version' scripts/setlocalversion || true
+          grep -n 'CONFIG_LOCALVERSION\|CONFIG_ARM64_4K_PAGES\|CONFIG_UNICODE' "$DEFCONFIG"
+          sed -i 's/check_defconfig//' build.config.gki
+          cat build.config.gki
+
+      - name: Build Image
+        run: |
+          set -euxo pipefail
+          WORKDIR="$(pwd)"
+          export PATH="$WORKDIR/kernel_workspace/clang18/bin:$WORKDIR/kernel_workspace/build-tools/bin:/usr/lib/ccache:$PATH"
+          clang --version | head -n1
+          export CCACHE_DIR="$HOME/.ccache_669139_pure"
+          export CCACHE_MAXSIZE=6G
+          export CCACHE_COMPILERCHECK=none
+          export CCACHE_BASEDIR="$GITHUB_WORKSPACE"
+          export CCACHE_NOHASHDIR=true
+          export CCACHE_NOHARDLINK=true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          cd kernel_workspace/src
+          make -j"$(nproc --all)" LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CC="ccache clang" LD=ld.lld HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error gki_defconfig 2>&1 | tee /tmp/build.log | tail -20
+          make -j"$(nproc --all)" LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CC="ccache clang" LD=ld.lld HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error Image >> /tmp/build.log 2>&1
+          echo BUILD_STEP_DONE | tee -a /tmp/build.log
+          ls -l out/arch/arm64/boot/Image out/.config
+
+      - name: Self check
+        run: |
+          set -eux
+          mkdir -p logs
+          cd kernel_workspace/src
+          CFG=out/.config
+          IMG=out/arch/arm64/boot/Image
+          {
+            echo '=== config ==='
+            grep -E 'CONFIG_UNICODE=|CONFIG_ARM64_4K_PAGES=|CONFIG_MODVERSIONS=|CONFIG_LOCALVERSION=|CONFIG_KSU=|CONFIG_KPM=|CONFIG_KSU_SUSFS=' "$CFG" || true
+            echo '=== release string ==='
+            cat include/config/kernel.release 2>/dev/null || true
+            echo '=== banner ==='
+            strings -n 12 "$IMG" | grep -m1 '^Linux version' || true
+            echo '=== unicode (CVE-2024-43093) ==='
+            grep -E ' T utf8_normalize$' out/System.map | head -2 || echo 'WARN: no utf8_normalize'
+            grep -E 'utf8_data_table_new' out/System.map | head -2 || echo 'WARN: no utf8_data_table_new'
+            ls -l out/fs/unicode/utf8data.o 2>/dev/null || true
+            echo '=== purity: ksu/susfs/kpm should be absent ==='
+            grep -E ' (do_kpm|sukisu_kpm_bridge|susfs_show_version)$' out/System.map && echo 'ERROR: root framework found' || echo 'clean: no ksu/susfs/kpm symbols'
+            echo '=== magic ==='
+            od -An -tx1 -j56 -N4 "$IMG" | tr -d ' \n'; echo
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs/selfcheck.txt"
+          cp -f "$CFG" "$GITHUB_WORKSPACE/logs/config.txt"
+          grep -qx 'CONFIG_UNICODE=y' "$CFG"
+          grep -q ' T utf8_normalize$' out/System.map
+          grep -q 'utf8_data_table_new' out/System.map
+          strings -n 12 "$IMG" | grep -q "^Linux version ${EXPECTED_RELEASE}"
+          ! strings -n 6 "$IMG" | grep -q 'susfs is initialized'
+          ! grep -qE ' (do_kpm|sukisu_kpm_bridge)$' out/System.map
+          [ "$(od -An -tx1 -j56 -N4 "$IMG" | tr -d ' \n')" = "41524d64" ]
+          echo "SELFCHECK_OK release=${EXPECTED_RELEASE} unicode_fix=yes root_framework=none" | tee -a "$GITHUB_WORKSPACE/logs/selfcheck.txt"
+
+      - name: Publish Image to branch
+        if: success()
+        run: |
+          set -eux
+          mkdir -p "$GITHUB_WORKSPACE/pub"
+          cp kernel_workspace/src/out/arch/arm64/boot/Image "$GITHUB_WORKSPACE/pub/Image-6.6.139-pure"
+          cp kernel_workspace/src/out/.config "$GITHUB_WORKSPACE/pub/config.txt"
+          cp kernel_workspace/src/out/System.map "$GITHUB_WORKSPACE/pub/System.map" || true
+          ls -l "$GITHUB_WORKSPACE/pub"
+          cd "$GITHUB_WORKSPACE"
+          git config user.name 'ci-bot'
+          git config user.email 'ci-bot@users.noreply.github.com'
+          git checkout -B ci-out-pure
+          git add -f pub
+          git commit -m "image 6.6.139 pure unicodefix run ${{ github.run_number }}" || true
+          git push -f origin ci-out-pure
+
+      - name: Upload artifact
+        if: success()
+        uses: actions/upload-artifact@v5
+        with:
+          name: Image_6.6.139_Pure_UnicodeFix
+          path: |
+            pub/Image-6.6.139-pure
+            logs/
+
+      - name: Persist logs
+        if: always()
+        run: |
+          set -x
+          mkdir -p logs
+          cp -f /tmp/build.log logs/build.log || true
+          ls -l kernel_workspace/src/out/ 2>/dev/null | head -30 > logs/out_listing.txt || true
+          git config user.name 'ci-bot'
+          git config user.email 'ci-bot@users.noreply.github.com'
+          git checkout -B ci-logs-pure
+          git add -f logs
+          git commit -m "ci logs 669139 pure run ${{ github.run_number }}" || true
+          git push -f origin ci-logs-pure || true
