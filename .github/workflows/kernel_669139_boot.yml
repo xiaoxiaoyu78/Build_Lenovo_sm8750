@@ -3,6 +3,7 @@ name: Kernel_669139_Boot
 # 6.6.139 SM8750 内核（源码树: lunatellus/android_kernel_lenovo_sm8750, 分支 lineage-23.2, SUBLEVEL=139）
 # 叠加 SukiSU-Nova builtin（in-tree KSU/SUSFS/KPM）+ susfs4ksu gki-android15-6.6 补丁 + SELinux access seqno=1
 # + unicode 零宽绕过修复（CVE-2024-43093，UPSTREAM: unicode: Don't special case ignorable code points）
+# 2026-12-04 刷新：susfs4ksu gki-android15-6.6 拉到 @4f03042（sus_path isolated process 修复 + selinux_hide 优化 + 两轮 KSU sync）
 # 内核 release 强制对齐底包 6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k（vendor 模块 vermagic 必须一字不差）
 # 只产出 Image，boot 打包在本机用 A17 底包 boot.img 完成
 on:
