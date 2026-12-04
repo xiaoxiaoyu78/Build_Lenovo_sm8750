@@ -1,0 +1,39 @@
++ echo '=== config ==='
+=== config ===
++ grep -E 'CONFIG_UNICODE=|CONFIG_ARM64_4K_PAGES=|CONFIG_MODVERSIONS=|CONFIG_LOCALVERSION=|CONFIG_KSU=|CONFIG_KPM=|CONFIG_KSU_SUSFS=' out/.config
+CONFIG_LOCALVERSION="-android15-8-g5d4cdf2ffe45-ab16023396-4k"
+CONFIG_ARM64_4K_PAGES=y
+CONFIG_MODVERSIONS=y
+CONFIG_UNICODE=y
++ echo '=== release string ==='
+=== release string ===
++ cat include/config/kernel.release
++ true
++ echo '=== banner ==='
+=== banner ===
++ grep -m1 '^Linux version'
++ strings -n 12 out/arch/arm64/boot/Image
+Linux version 6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k (runner@ip-10-0-136-236) (Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5), LLD 18.0.0) # SMP PREEMPT 
++ echo '=== unicode (CVE-2024-43093) ==='
+=== unicode (CVE-2024-43093) ===
++ grep -E ' T utf8_normalize$' out/System.map
++ head -2
+ffffffc080542e74 T utf8_normalize
++ grep -E utf8_data_table_new out/System.map
++ head -2
+ffffffc081688c00 r __ksymtab_utf8_data_table_new
+ffffffc0823695f0 B utf8_data_table_new
++ ls -l out/fs/unicode/utf8data.o
+-rw-r--r-- 1 runner runner 70672 Dec  4 09:08 out/fs/unicode/utf8data.o
++ echo '=== purity: ksu/susfs/kpm should be absent ==='
+=== purity: ksu/susfs/kpm should be absent ===
++ grep -E ' (do_kpm|sukisu_kpm_bridge|susfs_show_version)$' out/System.map
++ echo 'clean: no ksu/susfs/kpm symbols'
+clean: no ksu/susfs/kpm symbols
++ echo '=== magic ==='
+=== magic ===
++ od -An -tx1 -j56 -N4 out/arch/arm64/boot/Image
++ tr -d ' \n'
+41524d64+ echo
+
+SELFCHECK_OK release=6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k unicode_fix=yes root_framework=none
