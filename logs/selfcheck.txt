@@ -1,0 +1,54 @@
++ echo '=== config ==='
+=== config ===
++ grep -E 'CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_KALLSYMS_ALL=|CONFIG_ARM64_4K_PAGES=|CONFIG_MODVERSIONS=|CONFIG_LOCALVERSION=|CONFIG_UNICODE=' out/.config
+CONFIG_LOCALVERSION="-android15-8-g5d4cdf2ffe45-ab16023396-4k"
+CONFIG_KALLSYMS_ALL=y
+CONFIG_ARM64_4K_PAGES=y
+CONFIG_MODVERSIONS=y
+CONFIG_KSU=y
+CONFIG_KPM=y
+CONFIG_KSU_SUSFS=y
+CONFIG_UNICODE=y
++ echo '=== release string ==='
+=== release string ===
++ cat include/config/kernel.release
++ true
++ echo '=== banner ==='
+=== banner ===
++ strings -n 12 out/arch/arm64/boot/Image
++ grep -m1 '^Linux version'
+Linux version 6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k (runner@ip-10-0-133-181) (Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5), LLD 18.0.0) # SMP PREEMPT 
++ echo '=== kpm symbols ==='
+=== kpm symbols ===
++ head -5
++ grep -E ' (do_kpm|sukisu_kpm_bridge)$' out/System.map
+ffffffc080d07d38 T sukisu_kpm_bridge
+ffffffc080d07ff0 T do_kpm
++ echo '=== unicode (CVE-2024-43093) ==='
+=== unicode (CVE-2024-43093) ===
++ grep -E ' T utf8_normalize$' out/System.map
++ head -2
+ffffffc08054bb48 T utf8_normalize
++ grep -E utf8_data_table_new out/System.map
++ head -2
+ffffffc0816b9c30 r __ksymtab_utf8_data_table_new
+ffffffc08246c7d8 B utf8_data_table_new
++ ls -l out/fs/unicode/utf8data.o
+-rw-r--r-- 1 runner runner 70672 Dec  4 04:17 out/fs/unicode/utf8data.o
++ echo '=== susfs ==='
+=== susfs ===
++ strings -n 6 out/arch/arm64/boot/Image
++ grep -m2 'susfs is initialized'
+6susfs:[%u][%d][%s] susfs is initialized! version: v2.4.0 
++ echo '=== manager cert ==='
+=== manager cert ===
++ strings -n 6 out/arch/arm64/boot/Image
++ grep -c 947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef
+1
++ echo '=== magic ==='
+=== magic ===
++ od -An -tx1 -j56 -N4 out/arch/arm64/boot/Image
++ tr -d ' \n'
+41524d64+ echo
+
+SELFCHECK_OK release=6.6.139-android15-8-g5d4cdf2ffe45-ab16023396-4k unicode_fix=yes

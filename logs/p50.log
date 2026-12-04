@@ -1,0 +1,34 @@
+patching file block/ioprio.c
+patching file drivers/input/input.c
+patching file fs/Makefile
+patching file fs/exec.c
+patching file fs/namei.c
+patching file fs/namespace.c
+patching file fs/notify/fdinfo.c
+patching file fs/open.c
+patching file fs/proc/base.c
+patching file fs/proc/bootconfig.c
+patching file fs/proc/fd.c
+patching file fs/proc/task_mmu.c
+patching file fs/proc_namespace.c
+patching file fs/read_write.c
+patching file fs/readdir.c
+patching file fs/stat.c
+patching file fs/statfs.c
+patching file fs/super.c
+patching file kernel/kallsyms.c
+patching file kernel/reboot.c
+patching file kernel/sys.c
+patching file mm/memory.c
+patching file security/selinux/avc.c
+patching file security/selinux/hooks.c
+Hunk #2 succeeded at 3328 (offset -1 lines).
+Hunk #3 succeeded at 6669 (offset -1 lines).
+Hunk #4 succeeded at 7362 (offset -1 lines).
+Hunk #5 succeeded at 7445 (offset -1 lines).
+patching file security/selinux/selinuxfs.c
+Hunk #3 succeeded at 703 (offset 24 lines).
+Hunk #4 succeeded at 886 (offset 24 lines).
+Hunk #5 succeeded at 993 (offset 24 lines).
+patching file security/selinux/ss/services.c
+patching file security/selinux/status.c
