@@ -1,0 +1,30 @@
+total 606776
+-rw-r--r--  1 runner runner        73 Dec 20 13:04 Makefile
+-rw-r--r--  1 runner runner   5243058 Dec 20 13:18 System.map
+drwxr-xr-x  4 runner runner      4096 Dec 20 13:04 arch
+drwxr-xr-x  3 runner runner      4096 Dec 20 13:09 block
+-rw-r--r--  1 runner runner    236358 Dec 20 13:18 built-in.a
+drwxr-xr-x  2 runner runner      4096 Dec 20 13:04 certs
+drwxr-xr-x  3 runner runner     12288 Dec 20 13:09 crypto
+drwxr-xr-x 90 runner runner      4096 Dec 20 13:18 drivers
+drwxr-xr-x 29 runner runner     12288 Dec 20 13:10 fs
+drwxr-xr-x  4 runner runner      4096 Dec 20 13:04 include
+drwxr-xr-x  2 runner runner      4096 Dec 20 13:18 init
+drwxr-xr-x  2 runner runner      4096 Dec 20 13:09 io_uring
+drwxr-xr-x  2 runner runner      4096 Dec 20 13:07 ipc
+drwxr-xr-x 18 runner runner     12288 Dec 20 13:09 kernel
+drwxr-xr-x 14 runner runner     16384 Dec 20 13:11 lib
+drwxr-xr-x  5 runner runner     12288 Dec 20 13:07 mm
+-rw-r--r--  1 runner runner     21384 Dec 20 13:18 modules.builtin
+-rw-r--r--  1 runner runner    142765 Dec 20 13:18 modules.builtin.modinfo
+drwxr-xr-x 34 runner runner      4096 Dec 20 13:15 net
+drwxr-xr-x  8 runner runner      4096 Dec 20 13:04 scripts
+drwxr-xr-x  7 runner runner      4096 Dec 20 13:08 security
+drwxr-xr-x 24 runner runner      4096 Dec 20 13:10 sound
+lrwxrwxrwx  1 runner runner         2 Dec 20 13:04 source -> ..
+drwxr-xr-x  3 runner runner      4096 Dec 20 13:04 tools
+drwxr-xr-x  3 runner runner      4096 Dec 20 13:04 usr
+drwxr-xr-x  4 runner runner      4096 Dec 20 13:10 virt
+-rwxr-xr-x  1 runner runner 181177128 Dec 20 13:18 vmlinux
+-rw-r--r--  1 runner runner   1461530 Dec 20 13:18 vmlinux.a
+-rw-r--r--  1 runner runner 431914704 Dec 20 13:18 vmlinux.o
